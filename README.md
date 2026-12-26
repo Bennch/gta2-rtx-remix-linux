@@ -63,8 +63,50 @@ Also:
 ## Things that did *not* matter
 
 Raytracing on/off, exposure, the mod's time-of-day module, Wine virtual desktop
-(`explorer /desktop=...`), GE-Proton vs system Wine. The `NGX`/`Reflex` errors in the Remix log are
-normal under Wine (no DLSS).
+(`explorer /desktop=...`), GE-Proton vs system Wine. The `NGX`/`Reflex` errors in the Remix log
+show up when NVAPI and the NGX libraries aren't set up; see the next section to get DLSS and Reflex.
+
+## DLSS and Reflex under Wine
+
+DLSS and Reflex do work under plain Wine, with four extra steps. Tested with Wine 11.21 and
+11.22, Remix Plus 1.5.1 x86, an RTX 2060 and driver 620.73, with
+[gebdag's mod](https://github.com/gebdag/gta2-rtx-remix) (plain `d3d9.dll`). With the
+`d3d9_remix.dll` rename above it is untested, but DLSS runs in the bridge server
+(`NvRemixBridge.exe`), which is the same either way.
+
+1. **NGX (DLSS) libraries.** The NVIDIA driver ships Windows builds in `/usr/lib/nvidia/wine/`
+   (the path may differ by distro). Copy them into the prefix and register where they are:
+   ```sh
+   cp /usr/lib/nvidia/wine/{nvngx.dll,_nvngx.dll} "$WINEPREFIX/drive_c/windows/system32/"
+   wine reg add 'HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore' /v FullPath /t REG_SZ /d 'C:\Windows\System32' /f
+   ```
+2. **[dxvk-nvapi](https://github.com/jp7677/dxvk-nvapi)** for NVAPI (DLSS and Reflex go through it).
+   Put `nvapi64.dll` in `system32` and the 32-bit `nvapi.dll` in `syswow64` (Proton ships both in
+   `files/lib/wine/nvapi/`), and set them native:
+   ```sh
+   wine reg add 'HKCU\Software\Wine\DllOverrides' /v nvapi   /t REG_SZ /d native /f
+   wine reg add 'HKCU\Software\Wine\DllOverrides' /v nvapi64 /t REG_SZ /d native /f
+   ```
+3. **DXVK's `dxgi.dll` for the 64-bit bridge server.** dxvk-nvapi needs DXVK's dxgi to find the
+   GPU; Wine's built-in one isn't enough. Copy a 64-bit DXVK `dxgi.dll` into the game's `.trex/`
+   folder (next to `NvRemixBridge.exe`) and override it for that exe only:
+   ```sh
+   wine reg add 'HKCU\Software\Wine\AppDefaults\NvRemixBridge.exe\DllOverrides' /v dxgi /t REG_SZ /d native,builtin /f
+   ```
+4. **Start with `DXVK_ENABLE_NVAPI=1`**, so DXVK reports the card as NVIDIA instead of hiding it.
+
+With `DXVK_LOG_LEVEL=info`, `rtx-remix/logs/remix-dxvk.log` then shows `NVSDK_NGX_Result_Success`
+and `Reflex initialized successfully.` instead of `NGX is not available on this hardware/platform`
+and `Unable to initialize Reflex`. With DLSS available, Alt+X offers DLSS, DLSS Ray Reconstruction
+and (on RTX 40 cards) DLSS frame generation. That may help with the ghosting below: on one test
+PC the ghosting went away with DLSS Ray Reconstruction on, though that wasn't pinned down for sure.
+
+**Not possible under Wine or Proton: the Neural Radiance Cache (NRC).** It needs CUDA
+(`NRC_Vulkan.dll` loads `nvcuda64.dll`), which Wine doesn't provide, so Remix falls back to its
+other indirect-lighting method. Remix's log may still say NRC is "supported"; `nrc_session_log.txt`
+in the game folder shows the real failure.
+
+Under Proton/GE-Proton all four steps are replaced by `PROTON_ENABLE_NVAPI=1`.
 
 ## Graphics quality (work in progress)
 
@@ -91,6 +133,8 @@ normal under Wine (no DLSS).
   keeper takes a `HYPR_DISPATCH` command for that. Plain `hyprctl dispatch` is the default and is
   **untested** on my side (I used a small wrapper script).
 - Not tested: AMD/Intel, other compositors, Proton instead of Wine for actual play.
+  (Others have since run it under Proton on KDE Plasma and GNOME, with a setup script and a
+  gamescope route: see [gebdag/gta2-rtx-remix#14](https://github.com/gebdag/gta2-rtx-remix/issues/14).)
 - Issues and fixes welcome.
 
 ## Credits
